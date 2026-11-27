@@ -6,7 +6,7 @@ import {
 import { solve, nearest, formatThirds, formatTime, formatF, tvToSec } from './exposure.js';
 import { setupTimer } from './timer.js';
 
-const VERSION = '1.0.5'; // sw.js의 VERSION과 같이 올린다
+const VERSION = '1.0.6'; // sw.js의 VERSION과 같이 올린다
 const STORE_KEY = 'film-exposure:v1';
 const DEFAULTS = {
   mode: 'shutter',
@@ -20,7 +20,9 @@ const DEFAULTS = {
   apScale: 'third',
   shScale: 'full',
   theme: 'dark',
+  maxShutter: 13, // 카메라 최고 셔터속도 (Tv). 13 = 1/8000 = 제한 없음
 };
+const NO_SHUTTER_LIMIT = 13;
 const THEMES = {
   dark: { name: '기본', color: '#0e0e0f', scheme: 'dark' },
   sun: { name: '햇빛', color: '#ffffff', scheme: 'light' },
@@ -43,7 +45,16 @@ function save() {
 let state = load();
 
 const apertures = () => APERTURE_SCALES[state.apScale] || APERTURE_SCALES.third;
-const shutters = () => SHUTTER_SCALES[state.shScale] || SHUTTER_SCALES.full;
+// 셔터 목록: 설정에서 고른 "카메라 최고 셔터속도"보다 빠른 값은 뺀다
+const shutterCache = {};
+const shutters = () => {
+  const scale = SHUTTER_SCALES[state.shScale] ? state.shScale : 'full';
+  const max = Number(state.maxShutter) || NO_SHUTTER_LIMIT;
+  const key = `${scale}:${max}`;
+  shutterCache[key] ??= SHUTTER_SCALES[scale].filter((s) => s.value <= max + 1e-9);
+  return shutterCache[key];
+};
+const shutterLimited = () => (Number(state.maxShutter) || NO_SHUTTER_LIMIT) < NO_SHUTTER_LIMIT;
 const evList = EV_LIST.map((e) => ({ value: e.value, label: formatThirds(e.value, false) }));
 
 // ── 조절 줄: ‹ 값 › (값 글자를 누르면 선택창) ─────────────
@@ -172,6 +183,11 @@ function reciprocityNotes(r, film, notes) {
     if (rc.outOfRange) {
       notes.push(['warn', `제조사 자료 범위를 넘어 추정한 값입니다. 여유 있게 노출하세요.${film.recip.limitNote ? ` ${film.recip.limitNote}` : ''}`]);
     }
+    // 제조사 자료 범위 안이어도 아주 긴 노출은 보정값 오차가 커진다
+    const baseTime = r.mode === 'shutter' ? r.metered : r.effectiveTime;
+    if (!rc.outOfRange && baseTime > 100) {
+      notes.push(['warn', '보정 전 계산이 100초를 넘는 아주 긴 노출입니다. 이런 시간대는 보정값 오차가 커서 제조사도 시험 촬영을 권장합니다. 시간을 바꿔 가며 여러 장 찍어 두세요.']);
+    }
     if (film.recip.cc) notes.push(['info', film.recip.cc]);
     if (film.recip.approx) notes.push(['warn', '일반 근사값입니다. 필름 제조사 자료가 있으면 그 값을 우선하세요.']);
   } else if (rc.noData) {
@@ -257,12 +273,13 @@ function render() {
       if (Math.abs(r.deviation) >= 1 / 6) subText += ` · 눈금 차이 ${formatThirds(r.deviation)}스톱`;
     }
     if (r.range === 'bright') {
-      notes.push(['bad', `너무 밝습니다. ${shutters()[0].label}보다 빠른 셔터가 필요해요. 조리개를 조이거나, ND 필터를 추가하거나, 감도가 낮은 필름을 쓰세요.`]);
+      const limit = shutterLimited() ? `이 카메라의 최고 셔터속도 ${shutters()[0].label}` : shutters()[0].label;
+      notes.push(['bad', `너무 밝습니다. ${limit}보다 빠른 셔터가 필요해요. 조리개를 조이거나, ND 필터를 추가하거나, 감도가 낮은 필름을 쓰세요.`]);
     } else if (r.range === 'long') {
       notes.push(['warn', '1시간이 넘는 아주 긴 노출입니다. 조리개를 열거나 감도를 높이는 것도 고려하세요.']);
     }
-    if (!r.bulb && r.tv > 10 + 1e-6 && !r.range) {
-      notes.push(['warn', '옛 기계식 카메라는 최고 셔터속도가 1/500~1/1000인 경우가 많습니다. 카메라 눈금을 확인하세요.']);
+    if (!shutterLimited() && !r.bulb && r.tv > 10 + 1e-6 && !r.range) {
+      notes.push(['warn', '옛 기계식 카메라는 최고 셔터속도가 1/500~1/1000인 경우가 많습니다. 설정에서 "카메라 최고 셔터속도"를 맞춰 두면 그 범위 안에서 계산합니다.']);
     }
   } else if (state.mode === 'aperture') {
     label = '조리개';
@@ -318,6 +335,7 @@ function render() {
   timerBtn.textContent = `장노출 타이머 열기 · ${formatTime(timeForTimer)}`;
   $('notesCard').hidden = notes.length === 0 && timerBtn.hidden;
 
+  $('maxShutterSel').value = String(Number(state.maxShutter) || NO_SHUTTER_LIMIT);
   applyTheme();
 }
 
@@ -353,6 +371,10 @@ function bindSeg(id, key) {
 bindSeg('apScaleSeg', 'apScale');
 bindSeg('shScaleSeg', 'shScale');
 bindSeg('themeSeg', 'theme');
+$('maxShutterSel').addEventListener('change', (e) => {
+  state.maxShutter = Number(e.target.value);
+  onInput('maxShutter');
+});
 
 const settings = $('settings');
 $('settingsBtn').addEventListener('click', () => settings.showModal());
