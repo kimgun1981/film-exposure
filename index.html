@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#0e0e0f">
+  <meta name="theme-color" content="#0f0f11">
   <meta name="color-scheme" content="dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -18,8 +18,12 @@
 </head>
 <body data-theme="dark">
   <header class="topbar">
-    <h1>필름 노출 계산기</h1>
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <h1>필름 노출 계산기</h1>
+    </div>
     <div class="top-actions">
+      <button type="button" id="topTimerBtn" class="chip icon-chip" aria-label="장노출 타이머 열기" title="장노출 타이머">⏱</button>
       <button type="button" id="themeBtn" class="chip">화면: 기본</button>
       <button type="button" id="settingsBtn" class="chip">설정</button>
     </div>
@@ -27,20 +31,43 @@
 
   <main class="layout">
     <div class="col-result">
-      <!-- 결과: 휴대폰에서는 스크롤해도 위에 붙어 있다 -->
-      <section class="card result" aria-live="polite">
-        <div class="result-label" id="resultLabel"></div>
-        <div class="result-main" id="resultMain"></div>
-        <div class="result-sub" id="resultSub"></div>
-        <div class="meter" aria-hidden="true">
-          <div class="meter-track"></div>
-          <div class="meter-ticks" id="meterTicks"></div>
-          <div class="meter-needle" id="meterNeedle"></div>
-          <div class="meter-scale">
-            <span>−3</span><span>−2</span><span>−1</span><span>0</span><span>+1</span><span>+2</span><span>+3</span>
+      <!-- 상단 뷰파인더: 휴대폰에서는 스크롤해도 위에 고정된다 -->
+      <section class="card result viewfinder" aria-live="polite">
+        <div class="vf-meta">
+          <span class="vf-scene" id="vfScene"></span>
+          <span class="vf-film-pill">
+            <span class="vf-film-swatch" id="vfSwatch" aria-hidden="true"></span>
+            <span id="vfFilm"></span>
+          </span>
+        </div>
+
+        <div class="vf-pair">
+          <div class="vf-slot" id="vfSlotAv">
+            <span class="vf-slot-label">조리개 <span class="vf-auto-tag" id="vfAutoAv" hidden>자동</span></span>
+            <div class="vf-val" id="vfAv"></div>
+          </div>
+          <span class="vf-divider" aria-hidden="true">/</span>
+          <div class="vf-slot" id="vfSlotTv">
+            <span class="vf-slot-label">셔터속도 <span class="vf-auto-tag" id="vfAutoTv" hidden>자동</span></span>
+            <div class="vf-val" id="vfTv"></div>
           </div>
         </div>
-        <div class="meter-text" id="meterText"></div>
+
+        <div class="result-sub" id="resultSub"></div>
+
+        <div class="vf-meter">
+          <div class="led-row" id="meterTicks" aria-hidden="true"></div>
+          <div class="meter-scale" aria-hidden="true">
+            <span>−3</span><span>−2</span><span>−1</span><span>0</span><span>+1</span><span>+2</span><span>+3</span>
+          </div>
+          <div class="meter-text" id="meterText"></div>
+        </div>
+
+        <!-- ND · 상반칙불궤 시간 변화 요약 및 타이머 빠른 실행 -->
+        <div class="flow-strip" id="flowStrip" hidden>
+          <div class="flow-steps" id="flowSteps"></div>
+          <button type="button" class="bulb-quick-btn" id="flowTimerBtn" hidden>⏱ 타이머</button>
+        </div>
       </section>
 
       <section class="card notes-card" id="notesCard" hidden>
@@ -49,56 +76,130 @@
       </section>
     </div>
 
-    <section class="card controls">
-      <div class="seg" id="modeSeg" role="group" aria-label="자동으로 계산할 값">
-        <button type="button" data-mode="shutter">셔터 자동</button>
-        <button type="button" data-mode="aperture">조리개 자동</button>
-        <button type="button" data-mode="manual">직접 확인</button>
-      </div>
+    <div class="col-controls">
+      <!-- 1 · 광원 (써니16 퀵 칩 + 전체 장면 목록 + EV 미세조절) -->
+      <section class="card group-card">
+        <div class="group-head">
+          <span class="group-title">1 · 빛 (장면 밝기)</span>
+          <div class="ev-stepper" id="row-ev">
+            <button type="button" class="prev" aria-label="EV 낮추기">−</button>
+            <div class="pick">
+              <span class="ev-prefix">EV</span>
+              <span class="pick-label"></span>
+              <select aria-label="EV 선택"></select>
+            </div>
+            <button type="button" class="next" aria-label="EV 높이기">+</button>
+          </div>
+        </div>
 
-      <div class="field">
-        <label for="sceneSel">장면 밝기</label>
-        <div class="select-wrap"><select id="sceneSel"></select></div>
-      </div>
-      <div class="stepper" id="row-ev">
-        <span class="step-name">EV</span>
-        <button type="button" class="prev" aria-label="EV 낮추기">‹</button>
-        <div class="pick"><span class="pick-label"></span><select aria-label="EV 선택"></select></div>
-        <button type="button" class="next" aria-label="EV 높이기">›</button>
-      </div>
-      <div class="hint" id="sceneHint" hidden></div>
+        <div class="scene-chips" id="sceneChips" role="group" aria-label="주요 날씨 빠른 선택"></div>
 
-      <div class="field">
-        <label for="filmSel">필름</label>
-        <div class="select-wrap"><select id="filmSel"></select></div>
-      </div>
-      <div class="hint" id="filmHint" hidden></div>
+        <div class="scene-more">
+          <div class="select-wrap compact">
+            <select id="sceneSel" aria-label="세부 장면 밝기 전체 목록"></select>
+          </div>
+        </div>
+        <div class="hint" id="sceneHint" hidden></div>
+      </section>
 
-      <div class="stepper" id="row-iso">
-        <span class="step-name">ISO</span>
-        <button type="button" class="prev" aria-label="ISO 낮추기">‹</button>
-        <div class="pick"><span class="pick-label"></span><select aria-label="ISO 선택"></select></div>
-        <button type="button" class="next" aria-label="ISO 높이기">›</button>
-      </div>
-      <div class="stepper" id="row-nd">
-        <span class="step-name">ND</span>
-        <button type="button" class="prev" aria-label="ND 줄이기">‹</button>
-        <div class="pick"><span class="pick-label"></span><select aria-label="ND 필터 선택"></select></div>
-        <button type="button" class="next" aria-label="ND 늘리기">›</button>
-      </div>
-      <div class="stepper" id="row-aperture">
-        <span class="step-name">조리개</span>
-        <button type="button" class="prev" aria-label="조리개 열기">‹</button>
-        <div class="pick"><span class="pick-label"></span><span class="badge">자동</span><select aria-label="조리개 선택"></select></div>
-        <button type="button" class="next" aria-label="조리개 조이기">›</button>
-      </div>
-      <div class="stepper" id="row-shutter">
-        <span class="step-name">셔터</span>
-        <button type="button" class="prev" aria-label="셔터 빠르게">‹</button>
-        <div class="pick"><span class="pick-label"></span><span class="badge">자동</span><select aria-label="셔터속도 선택"></select></div>
-        <button type="button" class="next" aria-label="셔터 느리게">›</button>
-      </div>
-    </section>
+      <!-- 2 · 필름 & 필터 -->
+      <section class="card group-card">
+        <div class="group-head">
+          <span class="group-title">2 · 필름 · 필터</span>
+          <span class="group-meta" id="filmMetaTag"></span>
+        </div>
+
+        <div class="film-select-row">
+          <div class="film-canister" id="filmCanister" aria-hidden="true">
+            <span id="canisterCode">STD</span>
+            <strong id="canisterIso">100</strong>
+          </div>
+          <div class="select-wrap">
+            <select id="filmSel" aria-label="필름 선택"></select>
+          </div>
+        </div>
+        <div class="hint" id="filmHint" hidden></div>
+
+        <div class="sub-pair">
+          <div class="mini-dial" id="row-iso">
+            <div class="mini-dial-lbl">
+              <span class="step-name">감도 ISO</span>
+              <span class="mini-note" id="isoPushNote"></span>
+            </div>
+            <div class="mini-dial-ctrl">
+              <button type="button" class="prev" aria-label="ISO 낮추기">‹</button>
+              <div class="pick">
+                <span class="pick-label"></span>
+                <select aria-label="ISO 선택"></select>
+              </div>
+              <button type="button" class="next" aria-label="ISO 높이기">›</button>
+            </div>
+          </div>
+
+          <div class="mini-dial" id="row-nd">
+            <div class="mini-dial-lbl">
+              <span class="step-name">ND 필터</span>
+              <span class="mini-note" id="ndStopsNote">0스톱</span>
+            </div>
+            <div class="mini-dial-ctrl">
+              <button type="button" class="prev" aria-label="ND 줄이기">‹</button>
+              <div class="pick">
+                <span class="pick-label"></span>
+                <select aria-label="ND 필터 선택"></select>
+              </div>
+              <button type="button" class="next" aria-label="ND 늘리기">›</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3 · 핵심 노출 조작부 (모드 스위치 + 조리개·셔터 듀얼 다이얼) -->
+      <section class="exposure-section" aria-label="조리개 및 셔터 조절">
+        <div class="seg" id="modeSeg" role="group" aria-label="자동으로 계산할 값">
+          <button type="button" data-mode="shutter">셔터 자동</button>
+          <button type="button" data-mode="aperture">조리개 자동</button>
+          <button type="button" data-mode="manual">직접 확인</button>
+        </div>
+
+        <div class="dual-dials">
+          <div class="dial-card" id="row-aperture">
+            <button type="button" class="dial-head" id="headAv" aria-label="조리개 자동 계산 전환">
+              <span class="step-name">조리개 (Av)</span>
+              <span class="badge" id="badgeAv">고정</span>
+            </button>
+            <div class="pick dial-pick">
+              <span class="pick-label"></span>
+              <select aria-label="조리개 선택"></select>
+            </div>
+            <div class="knurl-scale" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i class="mid"></i><i></i><i></i><i></i><i></i>
+            </div>
+            <div class="dial-btns">
+              <button type="button" class="prev" aria-label="조리개 열기">‹</button>
+              <button type="button" class="next" aria-label="조리개 조이기">›</button>
+            </div>
+          </div>
+
+          <div class="dial-card" id="row-shutter">
+            <button type="button" class="dial-head" id="headTv" aria-label="셔터 자동 계산 전환">
+              <span class="step-name">셔터 (Tv)</span>
+              <span class="badge" id="badgeTv">자동 계산</span>
+            </button>
+            <div class="pick dial-pick">
+              <span class="pick-label"></span>
+              <select aria-label="셔터속도 선택"></select>
+            </div>
+            <div class="knurl-scale" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i class="mid"></i><i></i><i></i><i></i><i></i>
+            </div>
+            <div class="dial-btns">
+              <button type="button" class="prev" aria-label="셔터 빠르게">‹</button>
+              <button type="button" class="next" aria-label="셔터 느리게">›</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
   </main>
 
   <!-- 설정 -->
@@ -144,9 +245,9 @@
 
     <h3>사용 방법</h3>
     <ol class="help">
-      <li>장면 밝기(날씨)를 고릅니다. 노출계가 있으면 EV를 직접 맞추세요.</li>
+      <li>날씨 아이콘을 누르거나 아래 목록에서 세부 장면을 고릅니다. 노출계가 있으면 우측 위 EV를 직접 맞추세요.</li>
       <li>필름을 고르면 감도(ISO)와 장노출 보정이 자동으로 맞춰집니다. 증감(푸시·풀)할 땐 ISO를 따로 바꾸세요.</li>
-      <li>위쪽 버튼으로 셔터·조리개 중 무엇을 자동 계산할지 고릅니다. "직접 확인"은 내가 맞춘 조합이 몇 스톱 벗어났는지 보여줍니다.</li>
+      <li>조리개·셔터 다이얼의 상단 제목을 누르거나 모드 스위치로 무엇을 자동 계산할지 바꿀 수 있습니다. 숫자를 누르면 목록에서 바로 고릅니다.</li>
       <li>ND 필터를 겹쳐 쓸 땐 스톱 수를 더해서 고르세요 (예: ND8 + ND64 = 9스톱).</li>
       <li>네거티브 필름은 조금 밝게 찍혀도 괜찮지만, 슬라이드 필름은 ⅓스톱 차이에도 결과가 달라집니다.</li>
     </ol>
@@ -161,20 +262,41 @@
     </div>
   </dialog>
 
-  <!-- 장노출 타이머 -->
+  <!-- 장노출 원형 다이얼 타이머 -->
   <div class="timer" id="timerView" hidden>
     <div class="timer-head">
-      <h2>장노출 타이머</h2>
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h2>장노출 타이머</h2>
+      </div>
       <button type="button" class="chip" id="timerClose">닫기</button>
     </div>
+
+    <div class="timer-context" id="tContext"></div>
+
+    <div class="timer-ring-stage">
+      <div class="ring-wrap">
+        <svg class="ring-svg" viewBox="0 0 260 260" aria-hidden="true">
+          <circle class="ring-ticks" cx="130" cy="130" r="116"></circle>
+          <circle class="ring-track" cx="130" cy="130" r="104"></circle>
+          <circle class="ring-prog" id="tRing" cx="130" cy="130" r="104"></circle>
+        </svg>
+        <div class="ring-center">
+          <div class="timer-display" id="tDisplay">0:00</div>
+          <div class="timer-status" id="tStatus"></div>
+        </div>
+      </div>
+    </div>
+
     <div class="timer-target">
       <button type="button" class="round" id="tMinus" aria-label="목표 시간 줄이기">−</button>
-      <div><span class="small-note">목표 시간</span><strong id="tTarget"></strong></div>
+      <div class="timer-target-box">
+        <span class="small-note">목표 노출 시간</span>
+        <strong id="tTarget"></strong>
+      </div>
       <button type="button" class="round" id="tPlus" aria-label="목표 시간 늘리기">+</button>
     </div>
-    <div class="timer-display" id="tDisplay">0:00</div>
-    <div class="timer-bar"><div id="tBar"></div></div>
-    <div class="timer-status" id="tStatus"></div>
+
     <button type="button" class="primary big" id="tStart">시작</button>
   </div>
 

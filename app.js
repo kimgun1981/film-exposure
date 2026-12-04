@@ -6,7 +6,7 @@ import {
 import { solve, nearest, formatThirds, formatTime, formatF, tvToSec } from './exposure.js';
 import { setupTimer } from './timer.js';
 
-const VERSION = '1.0.6'; // sw.js의 VERSION과 같이 올린다
+const VERSION = '1.1.0'; // sw.js의 VERSION과 같이 올린다
 const STORE_KEY = 'film-exposure:v1';
 const DEFAULTS = {
   mode: 'shutter',
@@ -24,10 +24,43 @@ const DEFAULTS = {
 };
 const NO_SHUTTER_LIMIT = 13;
 const THEMES = {
-  dark: { name: '기본', color: '#0e0e0f', scheme: 'dark' },
-  sun: { name: '햇빛', color: '#ffffff', scheme: 'light' },
+  dark: { name: '기본', color: '#0f0f11', scheme: 'dark' },
+  sun: { name: '햇빛', color: '#f4f4f6', scheme: 'light' },
   red: { name: '야간', color: '#000000', scheme: 'dark' },
 };
+
+// 써니16 대표 장면 6종 (원터치 아이콘 칩)
+const QUICK_SCENES = [
+  { id: 'sunny', icon: '☀️', short: '맑음' },
+  { id: 'hazy', icon: '🌤️', short: '옅은구름' },
+  { id: 'cloudy', icon: '☁️', short: '흐림' },
+  { id: 'shade', icon: '🌳', short: '그늘' },
+  { id: 'office', icon: '💡', short: '실내' },
+  { id: 'traffic', icon: '🌙', short: '야경' },
+];
+
+const SCENE_ICONS = {
+  snow: '❄️', sunny: '☀️', hazy: '🌤️', cloudy: '☁️', overcast: '🌥️', shade: '🌳',
+  'before-sunset': '🌇', sunset: '🌅', 'after-sunset': '🌆',
+  neon: '🏮', 'bright-street': '🏙️', 'night-street': '🌃', amusement: '🎡',
+  traffic: '🌙', floodlit: '🏛️', 'distant-lights': '🌉',
+  stage: '🎭', office: '💡', home: '🏠',
+  moon: '🌕', moonlit: '🌌', custom: '🎛️',
+};
+
+function filmBrand(film) {
+  const id = film.id;
+  if (id === 'none') return { code: 'STD', color: '#f5b301' };
+  if (id === 'generic') return { code: 'ETC', color: '#a1a1aa' };
+  if (id.startsWith('kentmere')) return { code: 'KNT', color: '#d4d4d8' };
+  if (['panf50', 'fp4', 'hp5', 'delta100', 'delta400', 'delta3200', 'xp2', 'sfx', 'ortho'].includes(id)) {
+    return { code: 'ILF', color: '#e4e4e7' };
+  }
+  if (['acros2', 'c200', 'superia400', 'fuji200', 'fuji400', 'velvia50', 'velvia100', 'provia100f'].includes(id)) {
+    return { code: 'FUJ', color: '#10b981' };
+  }
+  return { code: 'KOD', color: '#f5b301' };
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -57,7 +90,7 @@ const shutters = () => {
 const shutterLimited = () => (Number(state.maxShutter) || NO_SHUTTER_LIMIT) < NO_SHUTTER_LIMIT;
 const evList = EV_LIST.map((e) => ({ value: e.value, label: formatThirds(e.value, false) }));
 
-// ── 조절 줄: ‹ 값 › (값 글자를 누르면 선택창) ─────────────
+// ── 조절 다이얼/스텝퍼: ‹ 값 › (값 글자를 누르면 선택창) ────
 function makeStepper(rowId, key, getList) {
   const row = $(rowId);
   const select = row.querySelector('select');
@@ -95,7 +128,9 @@ function makeStepper(rowId, key, getList) {
       const list = getList();
       const i = indexOf(value);
       select.value = String(i);
-      label.textContent = text || list[i].short || list[i].label;
+      const shown = text || list[i].short || list[i].label;
+      label.textContent = shown;
+      label.classList.toggle('long', shown.length > 6);
       row.classList.toggle('auto', auto);
       select.disabled = auto;
       prev.disabled = auto || i <= 0;
@@ -112,7 +147,33 @@ const rows = {
   tv: makeStepper('row-shutter', 'tv', shutters),
 };
 
-// ── 장면·필름 선택창 채우기 ──────────────────────────────
+// ── 써니16 빠른 아이콘 칩 + 전체 장면·필름 선택창 ───────────
+const sceneChipsBox = $('sceneChips');
+const quickChipEls = QUICK_SCENES.map((q) => {
+  const s = findScene(q.id);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'scene-chip';
+  btn.dataset.id = q.id;
+  const ico = document.createElement('span');
+  ico.className = 'ico';
+  ico.textContent = q.icon;
+  const nm = document.createElement('span');
+  nm.className = 'nm';
+  nm.textContent = q.short;
+  const evn = document.createElement('span');
+  evn.className = 'evn';
+  evn.textContent = `EV ${formatThirds(s.ev, false)}`;
+  btn.append(ico, nm, evn);
+  btn.addEventListener('click', () => {
+    state.scene = q.id;
+    if (s.ev != null) state.ev = s.ev;
+    onInput('scene');
+  });
+  sceneChipsBox.appendChild(btn);
+  return { id: q.id, ev: s.ev, el: btn };
+});
+
 function fillGrouped(select, groups) {
   for (const g of groups) {
     const og = document.createElement('optgroup');
@@ -149,22 +210,58 @@ document.querySelectorAll('#modeSeg button').forEach((b) =>
   }),
 );
 
+// 듀얼 다이얼 상단 제목을 누르면 자동 계산 대상을 빠르게 전환
+$('headAv').addEventListener('click', () => {
+  state.mode = state.mode === 'aperture' ? 'shutter' : 'aperture';
+  onInput('mode');
+});
+$('headTv').addEventListener('click', () => {
+  state.mode = state.mode === 'shutter' ? 'aperture' : 'shutter';
+  onInput('mode');
+});
+
 function onInput() {
   render();
   save();
 }
 
-// ── 결과 그리기 ─────────────────────────────────────────
+// ── 타이머 연결 ─────────────────────────────────────────
 const timer = setupTimer();
 let timerSeconds = 0;
-$('timerBtn').addEventListener('click', () => timer.open(timerSeconds));
+let timerContext = '';
+const openCurrentTimer = () => timer.open(timerSeconds > 1 ? timerSeconds : 10, timerContext);
+$('timerBtn').addEventListener('click', openCurrentTimer);
+$('flowTimerBtn').addEventListener('click', openCurrentTimer);
+$('topTimerBtn').addEventListener('click', openCurrentTimer);
+
+// ── 노출계 LED 도트 생성 (−3 ~ +3, ⅓스톱마다 19개) ───────
+const ledDots = [];
+for (let i = 0; i <= 18; i++) {
+  const dot = document.createElement('span');
+  dot.className = 'led-dot' + (i % 3 === 0 ? ' major' : '') + (i === 9 ? ' center' : '');
+  $('meterTicks').appendChild(dot);
+  ledDots.push(dot);
+}
 
 function meterText(d) {
-  if (Math.abs(d) < 1 / 6) return '적정 노출';
+  if (Math.abs(d) < 1 / 6) return '● 적정 노출';
   if (Math.abs(d) <= 0.5) return `거의 적정 (${formatThirds(d)}스톱)`;
   return d > 0
-    ? `${formatThirds(d)}스톱 과다 · 밝게 찍힘`
-    : `${formatThirds(d)}스톱 부족 · 어둡게 찍힘`;
+    ? `▲ ${formatThirds(d)}스톱 과다 · 밝게 찍힘`
+    : `▼ ${formatThirds(d)}스톱 부족 · 어둡게 찍힘`;
+}
+
+function makeFlowChip(text, isFinal = false) {
+  const span = document.createElement('span');
+  span.className = isFinal ? 'flow-chip final' : 'flow-chip';
+  span.textContent = text;
+  return span;
+}
+function makeFlowArrow() {
+  const span = document.createElement('span');
+  span.className = 'flow-arrow';
+  span.textContent = '→';
+  return span;
 }
 
 function reciprocityNotes(r, film, notes) {
@@ -172,11 +269,9 @@ function reciprocityNotes(r, film, notes) {
   if (!rc) return;
   const source = film.recip.source ? ` — ${film.recip.source}` : '';
   if (rc.applied) {
-    if (r.mode === 'shutter' && state.nd > 0) {
-      // 시간 변화는 맨 위 "노출 시간 계산" 줄에 이미 나오므로 보정 크기와 출처만
+    if (r.mode === 'shutter') {
+      // 시간 변화 단계는 상단 뷰파인더 플로우 띠에 표시되므로 보정 스톱과 출처를 안내
       notes.push(['info', `장노출 보정(상반칙불궤): ${formatThirds(rc.stops)}스톱 더 노출${source}`]);
-    } else if (r.mode === 'shutter') {
-      notes.push(['info', `장노출 보정(상반칙불궤): 계산 ${formatTime(r.metered)} → 실제 ${formatTime(r.time)}, ${formatThirds(rc.stops)}스톱 더 노출${source}`]);
     } else {
       notes.push(['info', `장노출 보정(상반칙불궤): 셔터 ${formatTime(r.exposureTime)}는 이 필름에 약 ${formatTime(r.effectiveTime)} 효과라 ${formatThirds(rc.stops)}스톱 손실을 반영했습니다${source}`]);
     }
@@ -195,9 +290,13 @@ function reciprocityNotes(r, film, notes) {
   }
 }
 
+// ── 결과 그리기 ─────────────────────────────────────────
 function render() {
   const film = findFilm(state.film);
   const scene = findScene(state.scene);
+  const brand = filmBrand(film);
+  document.body.style.setProperty('--brand-tag', brand.color);
+
   // 눈금 단위를 바꿨을 수 있으므로 현재 눈금의 가장 가까운 값으로 맞춘다
   state.av = nearest(apertures(), state.av).value;
   state.tv = nearest(shutters(), state.tv).value;
@@ -216,24 +315,43 @@ function render() {
   state.av = r.av;
   state.tv = r.tv;
 
-  // 모드 버튼
+  // 모드 스위치
   document.querySelectorAll('#modeSeg button').forEach((b) =>
     b.classList.toggle('on', b.dataset.mode === state.mode),
   );
 
-  // 입력 줄
+  const isoItem = nearest(ISO_LIST, state.iso);
+  const ndItem = nearest(ND_LIST, state.nd);
+  const avPick = nearest(apertures(), r.av);
+  const tvPick = nearest(shutters(), r.tv);
+
+  // 장면·필름·다이얼 값 표시
   sceneSel.value = scene.id;
   filmSel.value = film.id;
   rows.ev.show(state.ev);
   rows.iso.show(state.iso);
-  rows.nd.show(state.nd);
+  rows.nd.show(state.nd, false, ndItem.name);
   rows.av.show(r.av, state.mode === 'aperture');
-  rows.tv.show(r.tv, state.mode === 'shutter', state.mode === 'shutter' && r.bulb ? 'B (벌브)' : null);
+  rows.tv.show(
+    r.tv,
+    state.mode === 'shutter',
+    state.mode === 'shutter' && r.bulb ? `B · ${formatTime(r.time)}` : null,
+  );
+
+  // 써니16 퀵 칩 활성 표시
+  const evDiff = scene.ev == null ? 0 : state.ev - scene.ev;
+  for (const chip of quickChipEls) {
+    chip.el.classList.toggle('active', scene.id === chip.id && Math.abs(evDiff) < 1e-6);
+  }
 
   const sceneHint = $('sceneHint');
-  const evDiff = scene.ev == null ? 0 : state.ev - scene.ev;
   sceneHint.hidden = Math.abs(evDiff) < 1e-6;
-  sceneHint.textContent = `장면 기준 EV ${formatThirds(scene.ev ?? 0, false)}에서 ${formatThirds(evDiff)} 조정됨`;
+  sceneHint.textContent = `장면 기준 EV ${formatThirds(scene.ev ?? 0, false)}에서 ${formatThirds(evDiff)}스톱 조정됨`;
+
+  // 필름 배지 및 증감·ND 보조 정보
+  $('canisterCode').textContent = brand.code;
+  $('canisterIso').textContent = isoItem.label;
+  $('filmMetaTag').textContent = film.slide ? '슬라이드(리버설)' : film.id === 'none' ? '' : '장노출 보정 지원';
 
   const filmHint = $('filmHint');
   filmHint.hidden = film.id === 'none';
@@ -242,33 +360,48 @@ function render() {
     filmHint.textContent = `${boxIso} · 장노출 보정: ${film.recip.source}`;
   }
 
-  // 결과
-  const main = $('resultMain');
-  const sub = $('resultSub');
+  const boxIsoVal = film.iso ? Math.log2(film.iso / 100) : null;
+  const isoDiff = boxIsoVal == null ? 0 : state.iso - boxIsoVal;
+  $('isoPushNote').textContent = Math.abs(isoDiff) >= 1 / 6
+    ? `${formatThirds(isoDiff)}스톱 ${isoDiff > 0 ? '증감' : '감감'}`
+    : '';
+  $('ndStopsNote').textContent = state.nd > 0 ? `−${state.nd}스톱` : '0스톱';
+
+  // 듀얼 다이얼 배지 글자
+  $('badgeAv').textContent = state.mode === 'aperture' ? '자동 계산' : state.mode === 'manual' ? '수동' : '고정';
+  $('badgeTv').textContent = state.mode === 'shutter' ? '자동 계산' : state.mode === 'manual' ? '수동' : '고정';
+
+  // 상단 뷰파인더 메타 & 조리개·셔터 쌍 표시
+  const icon = SCENE_ICONS[scene.id] || '☀️';
+  const sceneShort = scene.id === 'custom' ? '직접 입력' : scene.label.split(' · ')[0].split(' (')[0];
+  $('vfScene').textContent = `${icon} ${sceneShort} · EV ${formatThirds(state.ev, false)}`;
+  $('vfFilm').textContent = film.id === 'none'
+    ? `ISO ${isoItem.label}`
+    : `${film.label.replace(/^(Ilford|Kodak|Fujifilm|Fujicolor|Fujichrome|Kentmere)\s+/i, '')} · ISO ${isoItem.label}`;
+
+  const vfAvText = avPick.label;
+  const vfTvText = state.mode === 'shutter' && r.bulb ? formatTime(r.time) : tvPick.label;
+  $('vfAv').textContent = vfAvText;
+  $('vfTv').textContent = vfTvText;
+  $('vfAv').classList.toggle('long', vfAvText.length > 6);
+  $('vfTv').classList.toggle('long', vfTvText.length > 6);
+  $('vfSlotAv').classList.toggle('is-auto', state.mode === 'aperture');
+  $('vfSlotTv').classList.toggle('is-auto', state.mode === 'shutter');
+  $('vfAutoAv').hidden = state.mode !== 'aperture';
+  $('vfAutoTv').hidden = state.mode !== 'shutter';
+
+  // 부제 및 안내 문구 계산
   const notes = [];
-  let label;
-  let mainText;
   let subText = '';
 
   if (state.mode === 'shutter') {
-    label = '셔터속도';
-    const pick = nearest(shutters(), r.tv);
-    if (state.nd > 0) {
-      // 어디서 시간이 늘었는지: ND 없이 → ND 적용 → 필름 보정
-      const ndName = nearest(ND_LIST, state.nd).name;
-      let steps = `노출 시간 계산: ND 없이 ${formatTime(r.noNdTime)} → ${ndName} 적용 ${formatTime(r.metered)}`;
-      if (r.rc.applied) steps += ` → 필름 보정 ${formatTime(r.time)}`;
-      notes.push(['info', steps]);
-    }
     if (r.bulb) {
-      mainText = formatTime(r.time);
       const d = r.pickDeviation;
       subText = Math.abs(d) < 1 / 6
-        ? `카메라 눈금 ${pick.label}과 같음`
-        : `가까운 눈금 ${pick.label} (${formatThirds(d)}스톱)`;
-      notes.push(['info', '1초보다 길면 셔터를 B(벌브)에 놓고 아래 타이머로 시간을 재세요. 카메라에 같은 눈금이 있으면 그대로 써도 됩니다.']);
+        ? `B(벌브) 촬영 · 카메라 눈금 ${tvPick.label}과 같음`
+        : `B(벌브) 촬영 · 가까운 눈금 ${tvPick.label} (${formatThirds(d)}스톱)`;
+      notes.push(['info', '1초보다 길면 셔터를 B(벌브)에 놓고 타이머로 시간을 재세요. 카메라에 같은 눈금이 있으면 그대로 써도 됩니다.']);
     } else {
-      mainText = pick.label;
       subText = `계산값 ${formatTime(r.time)}`;
       if (Math.abs(r.deviation) >= 1 / 6) subText += ` · 눈금 차이 ${formatThirds(r.deviation)}스톱`;
     }
@@ -282,8 +415,6 @@ function render() {
       notes.push(['warn', '옛 기계식 카메라는 최고 셔터속도가 1/500~1/1000인 경우가 많습니다. 설정에서 "카메라 최고 셔터속도"를 맞춰 두면 그 범위 안에서 계산합니다.']);
     }
   } else if (state.mode === 'aperture') {
-    label = '조리개';
-    mainText = nearest(apertures(), r.av).label;
     subText = `계산값 ${formatF(r.exactAv)}`;
     if (Math.abs(r.deviation) >= 1 / 6) subText += ` · 눈금 차이 ${formatThirds(r.deviation)}스톱`;
     if (r.range === 'dark') {
@@ -292,13 +423,10 @@ function render() {
       notes.push(['bad', `너무 밝습니다. ${apertures().at(-1).label}보다 더 조여야 해요. 셔터를 빠르게 하거나 ND 필터를 추가하세요.`]);
     }
   } else {
-    label = '노출 판정';
-    const d = r.deviation;
-    mainText = Math.abs(d) < 1 / 6 ? '적정' : `${formatThirds(d)}스톱`;
-    subText = `적정값 참고: 셔터 ${r.suggestShutter.label} 또는 조리개 ${r.suggestAperture.label}`;
+    subText = `적정 참고: 셔터 ${r.suggestShutter.label} 또는 조리개 ${r.suggestAperture.label}`;
     if (film.slide) {
-      if (Math.abs(d) >= 1 / 6) notes.push(['warn', '슬라이드 필름은 ⅓스톱 차이에도 결과가 달라집니다. 적정 노출에 맞추세요.']);
-    } else if (d >= 1 / 6 && d < 2.5) {
+      if (Math.abs(r.deviation) >= 1 / 6) notes.push(['warn', '슬라이드 필름은 ⅓스톱 차이에도 결과가 달라집니다. 적정 노출에 맞추세요.']);
+    } else if (r.deviation >= 1 / 6 && r.deviation < 2.5) {
       notes.push(['info', '네거티브 필름은 1~2스톱 과다까지는 대체로 괜찮습니다. 슬라이드 필름은 맞추는 것이 좋습니다.']);
     }
   }
@@ -308,19 +436,59 @@ function render() {
   const timeForTimer = state.mode === 'shutter' ? r.time : tvToSec(state.tv);
   if (timeForTimer > 1 + 1e-9) {
     if (film.recip.type === 'none') notes.push(['info', '필름을 고르면 장노출 보정(상반칙불궤)도 함께 계산합니다.']);
-    if (state.mode !== 'shutter') notes.push(['info', '1초보다 길면 셔터를 B(벌브)에 놓고 아래 타이머로 시간을 재세요.']);
+    if (state.mode !== 'shutter') notes.push(['info', '1초보다 길면 셔터를 B(벌브)에 놓고 타이머로 시간을 재세요.']);
   }
 
-  $('resultLabel').textContent = label;
-  main.textContent = mainText;
-  main.classList.toggle('long', mainText.length > 6);
-  sub.textContent = subText;
+  $('resultSub').textContent = subText;
 
-  const d = Math.max(-3, Math.min(3, r.deviation));
-  $('meterNeedle').style.left = `${50 + (d / 3) * 50}%`;
-  $('meterText').textContent = meterText(r.deviation);
+  // 세그먼트 LED 노출계 점등
+  const clamped = Math.max(-3, Math.min(3, r.deviation));
+  const activeIdx = Math.round(9 + clamped * 3);
+  const absDev = Math.abs(r.deviation);
+  const tone = absDev < 1 / 6 ? 'good' : absDev <= 1 + 1e-6 ? 'warn' : 'bad';
+  ledDots.forEach((dot, idx) => {
+    dot.classList.remove('lit-good', 'lit-warn', 'lit-bad');
+    const between = idx >= Math.min(9, activeIdx) && idx <= Math.max(9, activeIdx);
+    if (idx === activeIdx || (absDev >= 0.3 && between && idx % 3 === 0)) {
+      dot.classList.add(`lit-${tone}`);
+    }
+  });
+  const mText = $('meterText');
+  mText.textContent = meterText(r.deviation);
+  mText.className = `meter-text ${tone}`;
 
-  // 참고 사항 + 타이머
+  // ND + 상반칙불궤 계산 단계 플로우 띠
+  const flowStrip = $('flowStrip');
+  const flowSteps = $('flowSteps');
+  const flowTimerBtn = $('flowTimerBtn');
+  flowSteps.innerHTML = '';
+  const hasShutterSteps = state.mode === 'shutter' && (state.nd > 0 || r.rc?.applied);
+  const isLongExposure = timeForTimer > 1 + 1e-9;
+
+  if (hasShutterSteps) {
+    if (state.nd > 0) {
+      flowSteps.append(
+        makeFlowChip(`기본 ${formatTime(r.noNdTime)}`),
+        makeFlowArrow(),
+        makeFlowChip(`${ndItem.name} ${formatTime(r.metered)}`, !r.rc?.applied),
+      );
+      if (r.rc?.applied) {
+        flowSteps.append(makeFlowArrow(), makeFlowChip(`보정 ${formatTime(r.time)}`, true));
+      }
+    } else if (r.rc?.applied) {
+      flowSteps.append(
+        makeFlowChip(`측정 ${formatTime(r.metered)}`),
+        makeFlowArrow(),
+        makeFlowChip(`보정 ${formatTime(r.time)}`, true),
+      );
+    }
+  } else if (isLongExposure) {
+    flowSteps.append(makeFlowChip(`장노출 ${formatTime(timeForTimer)} · B(벌브)`, true));
+  }
+  flowTimerBtn.hidden = !isLongExposure;
+  flowStrip.hidden = !hasShutterSteps && !isLongExposure;
+
+  // 참고 사항 카드 + 하단 타이머 큰 버튼
   const list = $('notes');
   list.innerHTML = '';
   for (const [kind, text] of notes) {
@@ -331,7 +499,10 @@ function render() {
   }
   const timerBtn = $('timerBtn');
   timerSeconds = timeForTimer;
-  timerBtn.hidden = timeForTimer <= 1 + 1e-9;
+  timerContext = film.id === 'none'
+    ? (state.nd > 0 ? `${ndItem.name} 적용 장노출` : 'B(벌브) 촬영 카운트다운')
+    : `${film.label} · ${r.rc?.applied ? '상반칙불궤 보정 반영' : '장노출 타이머'}`;
+  timerBtn.hidden = !isLongExposure;
   timerBtn.textContent = `장노출 타이머 열기 · ${formatTime(timeForTimer)}`;
   $('notesCard').hidden = notes.length === 0 && timerBtn.hidden;
 
@@ -388,14 +559,6 @@ $('resetBtn').addEventListener('click', () => {
   settings.close();
 });
 $('versionText').textContent = `버전 ${VERSION}`;
-
-// 노출계 눈금: −3 ~ +3을 ⅓스톱마다 (1스톱 눈금은 길게)
-for (let i = 0; i <= 18; i++) {
-  const tick = document.createElement('span');
-  tick.className = i % 3 === 0 ? 'major' : 'minor';
-  tick.style.left = `${(i / 18) * 100}%`;
-  $('meterTicks').appendChild(tick);
-}
 
 render();
 

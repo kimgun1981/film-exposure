@@ -1,10 +1,12 @@
-// 장노출(벌브) 타이머
-// - 남은 시간을 크게 표시, 끝나기 3초 전부터 알림음, 끝나면 긴 알림음 + 화면 깜빡임
+// 장노출(벌브) 원형 다이얼 타이머
+// - 원형 게이지와 남은 시간을 크게 표시, 끝나기 3초 전부터 알림음, 끝나면 긴 알림음 + 화면 깜빡임
 // - 도는 동안 화면이 꺼지지 않게 요청 (지원하는 기기만)
 // - 시간은 시작 시각 기준으로 계산하므로, 잠시 다른 앱을 봐도 오차가 쌓이지 않는다
 import { formatTime } from './exposure.js';
 
 const $ = (id) => document.getElementById(id);
+const RING_RADIUS = 104;
+const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
 let audio = null;
 function initAudio() {
@@ -51,12 +53,15 @@ const round1 = (x) => Math.round(x * 10) / 10;
 export function setupTimer() {
   const view = $('timerView');
   const display = $('tDisplay');
-  const bar = $('tBar');
+  const ring = $('tRing');
   const status = $('tStatus');
+  const context = $('tContext');
   const startBtn = $('tStart');
   const targetText = $('tTarget');
   const minus = $('tMinus');
   const plus = $('tPlus');
+
+  ring.style.strokeDasharray = String(RING_CIRC);
 
   let target = 10;
   let startAt = 0;
@@ -76,23 +81,32 @@ export function setupTimer() {
 
   const stepFor = (t) => (t < 10 ? 0.5 : t < 60 ? 1 : t < 600 ? 10 : 60);
 
+  function setRingRatio(ratio) {
+    const clamped = Math.max(0, Math.min(1, ratio));
+    ring.style.strokeDashoffset = String(RING_CIRC * (1 - clamped));
+  }
+
   function draw() {
     const fine = target < 10;
     targetText.textContent = formatTime(target);
     minus.disabled = plus.disabled = running;
     if (!running) {
       display.textContent = fine ? fineClock(target) : clock(target);
-      bar.style.width = '0%';
-      view.classList.remove('over');
+      setRingRatio(1);
+      view.classList.remove('over', 'warn-soon');
       return;
     }
     const elapsed = (Date.now() - startAt) / 1000;
     const remain = target - elapsed;
-    bar.style.width = `${Math.min(100, (elapsed / target) * 100)}%`;
     if (remain > 0) {
       display.textContent = fine ? fineClock(remain) : clock(remain);
+      setRingRatio(remain / target);
+      view.classList.toggle('warn-soon', target >= 5 && remain <= 3);
+      view.classList.remove('over');
     } else {
       display.textContent = `+${fine ? fineClock(-remain, false) : clock(-remain)}`;
+      setRingRatio(1);
+      view.classList.remove('warn-soon');
       view.classList.add('over');
     }
   }
@@ -130,16 +144,16 @@ export function setupTimer() {
     status.textContent = '노출 중… 화면을 켠 채로 두세요';
     startBtn.textContent = '정지';
     keepScreenOn();
-    loop = setInterval(tick, 100);
+    loop = setInterval(tick, 50);
     tick();
   }
 
-  function stop(message = '셔터를 여는 순간 시작을 누르세요') {
+  function stop(message = '셔터를 B(벌브)로 여는 순간 시작을 누르세요') {
     clearInterval(loop);
     loop = null;
     running = false;
     finished = false;
-    view.classList.remove('flash', 'over');
+    view.classList.remove('flash', 'over', 'warn-soon');
     status.textContent = message;
     startBtn.textContent = '시작';
     releaseScreen();
@@ -168,9 +182,10 @@ export function setupTimer() {
   });
 
   return {
-    open(seconds) {
+    open(seconds, contextText = '') {
       // 결과 화면과 같은 값으로: 10초 미만은 0.1초 단위, 그 이상은 1초 단위
       target = Math.max(1, seconds < 10 ? round1(seconds) : Math.round(seconds));
+      context.textContent = contextText;
       stop();
       view.hidden = false;
     },
